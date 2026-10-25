@@ -75,16 +75,16 @@ def plan_route_via(
     if start_node_id not in graph:
         return None
 
-    # Cheapest way found so far to stand on each node of the current stop: (meters, path, stop path indexes).
+    # Cheapest way found so far to stand on each node of the current stop: (cost, path, stop path indexes).
     best: dict[str, tuple[float, list[str], list[int]]] = {start_node_id: (0.0, [start_node_id], [])}
     for candidates in stops:
         reached: dict[str, tuple[float, list[str], list[int]]] = {}
-        for origin, (meters, path, stop_at) in best.items():
-            lengths, paths = nx.single_source_dijkstra(graph, origin, weight="distance_m")
+        for origin, (cost, path, stop_at) in best.items():
+            costs, paths = nx.single_source_dijkstra(graph, origin, weight="cost")
             for node in candidates:
-                if node not in lengths:
+                if node not in costs:
                     continue
-                total = meters + lengths[node]
+                total = cost + costs[node]
                 if node not in reached or total < reached[node][0]:
                     walk = path + paths[node][1:]
                     reached[node] = (total, walk, [*stop_at, len(walk) - 1])
@@ -105,9 +105,14 @@ def _graph(map_: MapData, options: RouteOptions) -> nx.DiGraph:
     graph = nx.DiGraph()
     graph.add_nodes_from(n.id for n in map_.nodes)
     excluded = options.excluded_edge_types
+    # Each ticket gate costs more than walking every passage on the map, so a route never crosses
+    # more gates than the trip needs: a free-area trip that cuts through the paid area would tell
+    # the user to tap in and out (and pay) just to save a few meters.
+    gate_cost = sum(edge.distance_m for edge in map_.edges) + 1
     for edge in map_.edges:
         if not edge.closed and edge.type not in excluded:
-            graph.add_edge(edge.from_, edge.to, edge=edge, distance_m=edge.distance_m)
+            cost = edge.distance_m + (gate_cost if edge.type == "gate" else 0)
+            graph.add_edge(edge.from_, edge.to, edge=edge, cost=cost)
     return graph
 
 

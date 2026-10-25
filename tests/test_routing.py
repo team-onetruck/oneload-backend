@@ -47,9 +47,8 @@ def _edge(start: str, end: str, edge_type: str, meters: float) -> dict:
     }
 
 
-def test_avoid_stairs_takes_the_longer_step_free_route():
-    # a --stairs 10 m--> b   versus   a --corridor 5 m--> lift --elevator 30 m--> b
-    map_ = MapData.model_validate(
+def _map(nodes: list[dict], edges: list[dict]) -> MapData:
+    return MapData.model_validate(
         {
             "map_id": "t",
             "version": "1",
@@ -57,17 +56,45 @@ def test_avoid_stairs_takes_the_longer_step_free_route():
             "provenance": {},
             "coordinate_system": {},
             "floors": [{"floor_id": "B1", "elevation_m": 0}],
-            "nodes": [_node("a", 0), _node("lift", 0), _node("b", -5)],
-            "edges": [
-                _edge("a", "b", "stairs", 10),
-                _edge("a", "lift", "corridor", 5),
-                _edge("lift", "b", "elevator", 30),
-            ],
+            "nodes": nodes,
+            "edges": edges,
             "pois": [],
             "landmarks": [],
             "panoramas": [],
         }
     )
 
+
+def test_avoid_stairs_takes_the_longer_step_free_route():
+    # a --stairs 10 m--> b   versus   a --corridor 5 m--> lift --elevator 30 m--> b
+    map_ = _map(
+        [_node("a", 0), _node("lift", 0), _node("b", -5)],
+        [
+            _edge("a", "b", "stairs", 10),
+            _edge("a", "lift", "corridor", 5),
+            _edge("lift", "b", "elevator", 30),
+        ],
+    )
+
     assert plan_route(map_, "a", "b").path_node_ids == ["a", "b"]
     assert plan_route(map_, "a", "b", RouteOptions(avoid_stairs=True)).path_node_ids == ["a", "lift", "b"]
+
+
+def test_free_area_trip_does_not_cut_through_the_paid_area():
+    # west --gate--> paid --gate--> east is 10 m; the free corridor is 400 m. Seoul Station's line 1/4
+    # concourse had 60 such exit-to-exit pairs, each telling the user to tap in and out again.
+    map_ = _map(
+        [_node("west", 0), _node("paid", 0), _node("east", 0)],
+        [
+            _edge("west", "paid", "gate", 5),
+            _edge("paid", "east", "gate", 5),
+            _edge("west", "east", "corridor", 400),
+        ],
+    )
+
+    route = plan_route(map_, "west", "east")
+
+    assert route.path_node_ids == ["west", "east"]
+    assert route.distance_m == 400
+    # A trip that has to enter still goes through the gate.
+    assert plan_route(map_, "west", "paid").path_node_ids == ["west", "paid"]
